@@ -5,6 +5,12 @@ import "./App.css";
 const socket = io.connect(process.env.REACT_APP_SERVER_URL || "http://localhost:5000");
 const initials = name => (name || "?").slice(0, 2).toUpperCase();
 
+const avatarStyle = name => {
+  const hash = Array.from(name || "?").reduce((n, c) => (n * 31 + c.codePointAt(0)) >>> 0, 0);
+  const hue = hash % 360;
+  return { background: `linear-gradient(145deg,hsl(${hue} 48% 38%),hsl(${(hue+65)%360} 55% 25%))` };
+};
+const emojis = ["😀","😂","🥹","😍","😎","😭","🤔","🙌","👍","❤️","🔥","✨","🚀","🌙","⭐","👋","🎉","💜","👀","💯","🫶","🤝","💫","🌌"];
 function App() {
   const [username, setUsername] = useState("");
   const [joined, setJoined] = useState(false);
@@ -19,6 +25,9 @@ function App() {
   const [modal, setModal] = useState(false);
   const [roomInput, setRoomInput] = useState("");
   const [sidebar, setSidebar] = useState(false);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const [notice, setNotice] = useState("");
+  const inputRef = useRef(null);
   const end = useRef(null);
   const timer = useRef(null);
 
@@ -43,7 +52,7 @@ function App() {
     socket.emit("join_room", { room, username });
     return () => {
       clearTimeout(timer.current);
-      socket.emit("stop_typing", { room });
+      if (socket.connected) socket.emit("stop_typing", { room });
       socket.off("receive_message", receive);
       socket.off("load_history", history);
       socket.off("display_typing", show);
@@ -58,9 +67,41 @@ function App() {
     return () => window.removeEventListener("keydown", escape);
   }, [modal]);
 
+  useEffect(() => {
+    if (!notice) return;
+    const timeout = setTimeout(() => setNotice(""), 2400);
+    return () => clearTimeout(timeout);
+  }, [notice]);
+  function switchProfile() {
+    clearTimeout(timer.current);
+    if (room && socket.connected) socket.emit("stop_typing", { room });
+    socket.disconnect();
+    setJoined(false); setUsername(""); setRoom(""); setMessages([]); setDraft(""); setTyping(""); setEmojiOpen(false); setSidebar(false); setModal(false);
+    socket.connect();
+  }
+  function removeRoom() {
+    const remaining = rooms.filter(value => value !== room);
+    setRooms(remaining);
+    selectRoom(remaining[0] || "");
+    // Reset the connection to discard old room memberships on the existing server.
+    socket.disconnect(); socket.connect();
+    setNotice("Cluster removed from your saved list");
+  }
+  async function copyRoom() {
+    try { await navigator.clipboard.writeText(room); setNotice("Room ID copied"); }
+    catch { setNotice("Could not copy. Room ID: " + room); }
+  }
+  function insertEmoji(emoji) {
+    const input = inputRef.current;
+    const start = input?.selectionStart ?? draft.length;
+    const finish = input?.selectionEnd ?? start;
+    changeDraft({ target: { value: draft.slice(0,start) + emoji + draft.slice(finish) } });
+    setEmojiOpen(false);
+    requestAnimationFrame(() => { input?.focus(); input?.setSelectionRange(start + emoji.length,start + emoji.length); });
+  }
   function selectRoom(value) {
     if (value !== room) { setMessages([]); setTyping(""); setDraft(""); setRoom(value); }
-    setSidebar(false);
+    setSidebar(false); setEmojiOpen(false);
   }
   function login(e) {
     e.preventDefault();
@@ -112,17 +153,18 @@ function App() {
         <aside className={"sidebar " + (sidebar ? "expanded" : "")}>{brand}<div className="side-label">YOUR CLUSTERS <button className="icon-btn" aria-label="Add room" onClick={() => setModal(true)}>+</button></div>
           <nav aria-label="Chat rooms">{rooms.map(value => <button key={value} className={"room " + (room === value ? "active" : "")} onClick={() => selectRoom(value)}><span className="room-icon">#</span><span>{value}</span>{room === value && <i />}</button>)}</nav>
           <button className="join-room" onClick={() => setModal(true)}>+ Join a cluster</button>
-          <div className="profile"><span className="avatar">{initials(username)}</span><div><strong>{username}</strong>{status}</div></div>
+          <div className="profile"><span className="avatar" style={avatarStyle(username)}>{initials(username)}</span><div><strong>{username}</strong>{status}</div><button className="icon-btn profile-exit" title="Switch profile" aria-label="Switch profile" onClick={switchProfile}>↪</button></div>
         </aside>
         <section className="chat">
-          <header className="chat-header"><button className="icon-btn mobile-menu" aria-label="Toggle rooms" onClick={() => setSidebar(v => !v)}>☰</button><div className="room-icon large">#</div><div><h2>{room || "Your universe"}</h2><small>{room ? "Cluster conversation" : "Choose a space to connect"}</small></div><div className="header-status">{status}</div></header>
+          <header className="chat-header"><button className="icon-btn mobile-menu" aria-label="Toggle rooms" onClick={() => setSidebar(v => !v)}>☰</button><div className="room-icon large">#</div><div><h2>{room || "Your universe"}</h2><small>{room ? "Cluster conversation" : "Choose a space to connect"}</small></div><div className="header-status">{status}</div>{room && <div className="room-actions"><button type="button" className="icon-btn" title="Copy room ID" aria-label="Copy room ID" onClick={copyRoom}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button><button type="button" className="icon-btn" title="Remove saved cluster" aria-label="Remove saved cluster" onClick={removeRoom}>−</button></div>}</header>
           {room ? <><div className="messages" role="log" aria-label="Messages">
             <div className="room-intro"><span>✦</span><h3>Welcome to #{room}</h3><p>Every connection starts with a hello.</p></div>
-            {messages.map((msg, i) => { const own = msg.author === username; return <div className={"message-row " + (own ? "own" : "")} key={msg._id || i}><span className="avatar">{initials(msg.author)}</span><div className="message-content"><div className="message-meta">{own ? "You" : msg.author}<time>{msg.time}</time></div><div className="bubble">{msg.message}</div></div></div>; })}
+            {messages.map((msg, i) => { const own = msg.author === username; return <div className={"message-row " + (own ? "own" : "")} key={msg._id || i}><span className="avatar" style={avatarStyle(msg.author)}>{initials(msg.author)}</span><div className="message-content"><div className="message-meta">{own ? "You" : msg.author}<time>{msg.time}</time></div><div className="bubble">{msg.message}</div></div></div>; })}
             {typing && <div className="typing"><span>•••</span> {typing} is typing</div>}<div ref={end}/>
-          </div><form className="composer" onSubmit={send}><input aria-label="Message" value={draft} onChange={changeDraft} placeholder={"Message #" + room} disabled={!connected}/><button className="primary send" type="submit" disabled={!connected || !draft.trim()} aria-label="Send message">➤</button></form></> : <div className="empty"><div className="empty-orb">◎</div><h2>Space is better together.</h2><p>Join a cluster to start your conversation.</p><button className="primary" onClick={() => setModal(true)}>Find a cluster ↗</button></div>}
+          </div><form className="composer" onSubmit={send}><div className="emoji-wrap"><button type="button" className="icon-btn emoji-toggle" aria-label="Choose emoji" aria-expanded={emojiOpen} disabled={!connected} onClick={() => setEmojiOpen(v => !v)}>☺</button>{emojiOpen && <div className="emoji-panel"><small>ADD A LITTLE STARDUST</small><div>{emojis.map(emoji => <button type="button" key={emoji} onClick={() => insertEmoji(emoji)}>{emoji}</button>)}</div></div>}</div><input ref={inputRef} aria-label="Message" value={draft} onChange={changeDraft} placeholder={"Message #" + room} disabled={!connected}/><button className="primary send" type="submit" disabled={!connected || !draft.trim()} aria-label="Send message"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m22 2-7 20-4-9-9-4 20-7Z"/><path d="M22 2 11 13"/></svg></button></form></> : <div className="empty"><div className="empty-orb">◎</div><h2>Space is better together.</h2><p>Join a cluster to start your conversation.</p><button className="primary" onClick={() => setModal(true)}>Find a cluster ↗</button></div>}
         </section>
       </section>}
+      {notice && <div className="toast" role="status">{notice}</div>}
       {modal && <div className="modal-backdrop" onClick={() => setModal(false)}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" onClick={e => e.stopPropagation()}><button className="icon-btn close" aria-label="Close" onClick={() => setModal(false)}>×</button><span className="eyebrow">NEW CONNECTION</span><h2 id="modal-title">Join a cluster</h2><p>Share the same room ID with a friend to chat together.</p><form onSubmit={addRoom}><label htmlFor="room-id">Room ID</label><input id="room-id" autoFocus value={roomInput} onChange={e => setRoomInput(e.target.value)} placeholder="e.g. 999 or stargazers" maxLength={60} required/><button className="primary" type="submit">Join cluster ↗</button></form></section></div>}
     </main>
   );
