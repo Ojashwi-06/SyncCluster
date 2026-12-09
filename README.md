@@ -73,7 +73,7 @@ Make sure the following tools are installed:
 Clone the repository:
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/SyncCluster.git
+git clone https://github.com/Ojashwi-06/SyncCluster.git
 cd SyncCluster
 ```
 
