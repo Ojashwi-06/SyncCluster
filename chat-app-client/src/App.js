@@ -21,6 +21,12 @@ function App() {
   const [draft, setDraft] = useState("");
   const [messages, setMessages] = useState([]);
   const [typing, setTyping] = useState("");
+  const [members, setMembers] = useState([]);
+  const [showMembers, setShowMembers] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [historyError, setHistoryError] = useState("");
+  const [reload, setReload] = useState(0);
+  const sequence = useRef(0);
   const [connected, setConnected] = useState(socket.connected);
   const [modal, setModal] = useState(false);
   const [roomInput, setRoomInput] = useState("");
@@ -34,31 +40,40 @@ function App() {
   useEffect(() => { localStorage.setItem("chatRooms", JSON.stringify(rooms)); }, [rooms]);
   useEffect(() => {
     const onConnect = () => setConnected(true);
-    const onDisconnect = () => { setConnected(false); setTyping(""); };
+    const onDisconnect = () => { setConnected(false); setTyping(""); setReady(false); setMembers([]); };
     socket.on("connect", onConnect);
     socket.on("disconnect", onDisconnect);
     return () => { socket.off("connect", onConnect); socket.off("disconnect", onDisconnect); };
   }, []);
   useEffect(() => {
     if (!joined || !room || !connected) return;
-    const receive = data => { if (data.room === room) setMessages(list => [...list, data]); };
-    const history = data => { if (Array.isArray(data)) setMessages(data.filter(item => item.room === room)); };
-    const show = name => setTyping(name);
-    const hide = () => setTyping("");
+    let alive = true;
+    setReady(false); setHistoryError(""); setMembers([]);
+    const merge = (list, incoming) => [...incoming, ...list.filter(m => !incoming.some(n => n._id && n._id === m._id))];
+    const receive = data => { if (data.room === room) setMessages(list => list.some(m => m._id === data._id) ? list : [...list, data]); };
+    const show = data => { if(data.room === room) setTyping(data.name); };
+    const hide = data => { if(data.room === room) setTyping(""); };
+    const presence = data => { if(data.room === room) setMembers(data.users); };
     socket.on("receive_message", receive);
-    socket.on("load_history", history);
     socket.on("display_typing", show);
     socket.on("hide_typing", hide);
-    socket.emit("join_room", { room, username });
+    socket.on("room_members", presence);
+    socket.timeout(15000).emit("join_room", { room, username }, (err, result) => {
+      if (!alive) return;
+      if(err || !result?.ok) { setHistoryError(result?.error || "Could not join cluster. Try again."); return; }
+      setMessages(list => merge(list.filter(m => !m._id || !result.history.some(h => h._id === m._id)), result.history));
+      setReady(true);
+    });
     return () => {
+      alive = false;
       clearTimeout(timer.current);
-      if (socket.connected) socket.emit("stop_typing", { room });
+      if (socket.connected) socket.emit("leave_room");
       socket.off("receive_message", receive);
-      socket.off("load_history", history);
       socket.off("display_typing", show);
       socket.off("hide_typing", hide);
+      socket.off("room_members", presence);
     };
-  }, [joined, room, username, connected]);
+  }, [joined, room, username, connected, reload]);
   useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, typing]);
   useEffect(() => {
     if (!modal) return;
@@ -83,8 +98,7 @@ function App() {
     const remaining = rooms.filter(value => value !== room);
     setRooms(remaining);
     selectRoom(remaining[0] || "");
-    // Reset the connection to discard old room memberships on the existing server.
-    socket.disconnect(); socket.connect();
+    if (socket.connected) socket.emit("leave_room");
     setNotice("Cluster removed from your saved list");
   }
   async function copyRoom() {
@@ -100,7 +114,7 @@ function App() {
     requestAnimationFrame(() => { input?.focus(); input?.setSelectionRange(start + emoji.length,start + emoji.length); });
   }
   function selectRoom(value) {
-    if (value !== room) { setMessages([]); setTyping(""); setDraft(""); setRoom(value); }
+    if (value !== room) { setReady(false); setMembers([]); setShowMembers(false); setHistoryError(""); setMessages([]); setTyping(""); setDraft(""); setRoom(value); }
     setSidebar(false); setEmojiOpen(false);
   }
   function login(e) {
@@ -119,7 +133,7 @@ function App() {
   function changeDraft(e) {
     const value = e.target.value;
     setDraft(value); clearTimeout(timer.current);
-    if (!connected || !room) return;
+    if (!connected || !room || !ready) return;
     if (value.trim()) {
       socket.emit("typing", { room, username });
       timer.current = setTimeout(() => socket.emit("stop_typing", { room }), 1200);
@@ -127,12 +141,16 @@ function App() {
   }
   function send(e) {
     e.preventDefault();
-    if (!draft.trim() || !room || !connected) return;
+    if (!draft.trim() || !room || !connected || !ready) return;
     const data = { room, author: username, message: draft.trim(), time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) };
-    socket.emit("send_message", data);
+    const localId = ++sequence.current;
+    setMessages(list => [...list, {...data, localId, delivery:"Sending"}]);
+    socket.timeout(15000).emit("send_message", data, (err, result) => {
+      setMessages(list => list.map(m => m.localId !== localId ? m : err || !result?.ok ? {...m, delivery:err ? "Unconfirmed" : "Failed"} : {...result.message, delivery:"Sent"}));
+    });
     socket.emit("stop_typing", { room });
     clearTimeout(timer.current);
-    setMessages(list => [...list, data]); setDraft("");
+    setDraft("");
   }
 
   const brand = <div className="brand"><span className="brand-mark">◎</span> sync<span>cluster.</span></div>;
@@ -156,12 +174,12 @@ function App() {
           <div className="profile"><span className="avatar" style={avatarStyle(username)}>{initials(username)}</span><div><strong>{username}</strong>{status}</div><button className="icon-btn profile-exit" title="Switch profile" aria-label="Switch profile" onClick={switchProfile}>↪</button></div>
         </aside>
         <section className="chat">
-          <header className="chat-header"><button className="icon-btn mobile-menu" aria-label="Toggle rooms" onClick={() => setSidebar(v => !v)}>☰</button><div className="room-icon large">#</div><div><h2>{room || "Your universe"}</h2><small>{room ? "Cluster conversation" : "Choose a space to connect"}</small></div><div className="header-status">{status}</div>{room && <div className="room-actions"><button type="button" className="icon-btn" title="Copy room ID" aria-label="Copy room ID" onClick={copyRoom}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button><button type="button" className="icon-btn" title="Remove saved cluster" aria-label="Remove saved cluster" onClick={removeRoom}>−</button></div>}</header>
-          {room ? <><div className="messages" role="log" aria-label="Messages">
+          <header className="chat-header"><button className="icon-btn mobile-menu" aria-label="Toggle rooms" onClick={() => setSidebar(v => !v)}>☰</button><div className="room-icon large">#</div><div><h2>{room || "Your universe"}</h2><small>{room ? members.length + " online" : "Choose a space to connect"}</small></div><div className="header-status">{status}</div>{room && <div className="room-actions"><button className="icon-btn" title="Room members" aria-label="Room members" aria-expanded={showMembers} onClick={() => setShowMembers(v => !v)}>♙</button><button type="button" className="icon-btn" title="Copy room ID" aria-label="Copy room ID" onClick={copyRoom}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button><button type="button" className="icon-btn" title="Remove saved cluster" aria-label="Remove saved cluster" onClick={removeRoom}>−</button></div>}</header>
+          {room ? <>{showMembers && <div className="members-panel"><strong>IN YOUR ORBIT · {members.length}</strong>{members.map(u => <div key={u.id}><span className="avatar" style={avatarStyle(u.name)}>{initials(u.name)}</span>{u.name}{u.id === socket.id ? " (You)" : ""}</div>)}</div>}{historyError && <div className="history-error">{historyError} <button onClick={() => setReload(v => v+1)}>Try again</button></div>}<div className="messages" role="log" aria-label="Messages">
             <div className="room-intro"><span>✦</span><h3>Welcome to #{room}</h3><p>Every connection starts with a hello.</p></div>
-            {messages.map((msg, i) => { const own = msg.author === username; return <div className={"message-row " + (own ? "own" : "")} key={msg._id || i}><span className="avatar" style={avatarStyle(msg.author)}>{initials(msg.author)}</span><div className="message-content"><div className="message-meta">{own ? "You" : msg.author}<time>{msg.time}</time></div><div className="bubble">{msg.message}</div></div></div>; })}
+            {messages.map((msg, i) => { const own = msg.author === username; return <div className={"message-row " + (own ? "own" : "")} key={msg._id || msg.localId || i}><span className="avatar" style={avatarStyle(msg.author)}>{initials(msg.author)}</span><div className="message-content"><div className="message-meta">{own ? "You" : msg.author}<time>{msg.time}</time>{msg.delivery && <small className={"delivery " + msg.delivery.toLowerCase()}>{msg.delivery}</small>}</div><div className="bubble">{msg.message}</div></div></div>; })}
             {typing && <div className="typing"><span>•••</span> {typing} is typing</div>}<div ref={end}/>
-          </div><form className="composer" onSubmit={send}><div className="emoji-wrap"><button type="button" className="icon-btn emoji-toggle" aria-label="Choose emoji" aria-expanded={emojiOpen} disabled={!connected} onClick={() => setEmojiOpen(v => !v)}>☺</button>{emojiOpen && <div className="emoji-panel"><small>ADD A LITTLE STARDUST</small><div>{emojis.map(emoji => <button type="button" key={emoji} onClick={() => insertEmoji(emoji)}>{emoji}</button>)}</div></div>}</div><input ref={inputRef} aria-label="Message" value={draft} onChange={changeDraft} placeholder={"Message #" + room} disabled={!connected}/><button className="primary send" type="submit" disabled={!connected || !draft.trim()} aria-label="Send message"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m22 2-7 20-4-9-9-4 20-7Z"/><path d="M22 2 11 13"/></svg></button></form></> : <div className="empty"><div className="empty-orb">◎</div><h2>Space is better together.</h2><p>Join a cluster to start your conversation.</p><button className="primary" onClick={() => setModal(true)}>Find a cluster ↗</button></div>}
+          </div><form className="composer" onSubmit={send}><div className="emoji-wrap"><button type="button" className="icon-btn emoji-toggle" aria-label="Choose emoji" aria-expanded={emojiOpen} disabled={!connected || !ready} onClick={() => setEmojiOpen(v => !v)}>☺</button>{emojiOpen && <div className="emoji-panel"><small>ADD A LITTLE STARDUST</small><div>{emojis.map(emoji => <button type="button" key={emoji} onClick={() => insertEmoji(emoji)}>{emoji}</button>)}</div></div>}</div><input ref={inputRef} maxLength={2000} aria-label="Message" value={draft} onChange={changeDraft} placeholder={"Message #" + room} disabled={!connected || !ready}/><button className="primary send" type="submit" disabled={!connected || !ready || !draft.trim()} aria-label="Send message"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m22 2-7 20-4-9-9-4 20-7Z"/><path d="M22 2 11 13"/></svg></button></form></> : <div className="empty"><div className="empty-orb">◎</div><h2>Space is better together.</h2><p>Join a cluster to start your conversation.</p><button className="primary" onClick={() => setModal(true)}>Find a cluster ↗</button></div>}
         </section>
       </section>}
       {notice && <div className="toast" role="status">{notice}</div>}
