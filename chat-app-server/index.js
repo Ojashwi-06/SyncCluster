@@ -11,7 +11,7 @@ app.use(cors({ origin: origins }));
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: origins, methods: ['GET','POST'] } });
 mongoose.set('bufferCommands', false);
-mongoose.connect(process.env.MONGO_URI, { serverSelectionTimeoutMS: 5000 }).then(() => console.log('Connected to MongoDB')).catch(err => console.error('MongoDB connection error:', err.message));
+
 app.get('/health', (_, res) => res.status(mongoose.connection.readyState === 1 ? 200 : 503).json({ database: mongoose.connection.readyState === 1 ? 'ready' : 'unavailable' }));
 const valid = (value, max) => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
 const channel = room => 'cluster:' + room;
@@ -58,4 +58,15 @@ io.on('connection', socket => {
   socket.on('disconnecting', leave);
 });
 const PORT = process.env.PORT || 5000;
-server.listen(PORT, () => console.log('Server listening on port '+PORT));
+async function start() {
+  try {
+    if (!process.env.MONGO_URI) throw new Error('MONGO_URI is required');
+    await mongoose.connect(process.env.MONGO_URI, { serverSelectionTimeoutMS: 10000 });
+    console.log('Connected to MongoDB');
+    server.listen(PORT, () => console.log('Server listening on port '+PORT));
+  } catch (err) {
+    console.error('Startup failed:', err.message);
+    process.exit(1);
+  }
+}
+start();
