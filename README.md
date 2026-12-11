@@ -4,6 +4,16 @@
 
 [Live demo](https://sync-cluster.vercel.app) · [Backend health](https://synccluster.onrender.com/health)
 
+## Screenshots
+
+### Landing page
+
+![SyncCluster landing page](docs/screenshots/landing.png)
+
+### Chat workspace
+
+![SyncCluster multi-room chat workspace](docs/screenshots/workspace.png)
+
 ## Features
 
 - Instant room-based messaging with Socket.IO
@@ -41,7 +51,6 @@ Prerequisites: Git, Node.js 22 LTS, npm and a MongoDB database.
 ```bash
 git clone https://github.com/Ojashwi-06/SyncCluster.git
 cd SyncCluster
-git checkout ui-redesign
 ```
 
 ### Backend
@@ -89,6 +98,7 @@ SyncCluster/
 │   ├── models/Message.js
 │   ├── index.js
 │   └── package.json
+├── docs/screenshots/
 └── README.md
 ```
 
