@@ -1,141 +1,115 @@
 # SyncCluster
 
-A real-time, multi-room chat application that enables users to communicate instantly through dedicated chat rooms. Built using React, Node.js, Express and Socket.IO, SyncCluster demonstrates full-stack development and event-driven communication using WebSockets.
+**Find your orbit.** A real-time, multi-room messaging application with a responsive cosmic-themed interface.
+
+[Live demo](https://sync-cluster.vercel.app) · [Backend health](https://synccluster.onrender.com/health)
 
 ## Features
 
-- Real-time messaging between connected users.
-- Multi-room chat functionality.
-- Room-based message broadcasting.
-- Bidirectional communication using Socket.IO.
-- Independent client and server architecture.
-- Interactive React-based user interface.
+- Instant room-based messaging with Socket.IO
+- Persistent chat history in MongoDB Atlas (latest 200 messages loaded on joining)
+- Live participant count, member list and typing indicators
+- Message save acknowledgements with Sending, Sent, Failed and Unconfirmed states
+- Automatic reconnection and room rejoining
+- Responsive interface, emoji picker, custom avatars and saved rooms
+- Server-side input validation and basic per-connection rate limiting
 
-## Tech Stack
+## Architecture
 
-| Technology | Purpose |
-|---|---|
-| React.js | Frontend development |
-| Node.js | Backend runtime environment |
-| Express.js | Server-side framework |
-| Socket.IO | Real-time communication |
-| JavaScript | Application logic |
-| HTML & CSS | User interface and styling |
-
-## System Architecture
-
-```text
-React Client
-     |
-     | Socket.IO / WebSocket
-     |
-Node.js + Express Server
-     |
-     | Room-based event broadcasting
-     |
-Connected Clients
+```mermaid
+flowchart LR
+    U[Browser] <-->|HTTPS| F[React / Vercel]
+    F <-->|Socket.IO| B[Node.js + Express / Render]
+    B <-->|Mongoose| D[(MongoDB Atlas)]
 ```
 
-The client establishes a connection with the backend using Socket.IO. When a user sends a message, the server processes the corresponding event and broadcasts the message to the appropriate chat room.
+The browser joins a room using a display name and room ID. The server tracks one active room per socket, loads its recent history and broadcasts presence updates. When a message is sent, the server validates the request, saves the message to MongoDB and broadcasts it to other participants. The sender receives an acknowledgement after the save succeeds.
 
-This architecture enables real-time communication without requiring continuous page refreshes or repeated HTTP requests.
+## Technology stack
 
-## Project Structure
+| Layer | Technology |
+| --- | --- |
+| Frontend | React, CSS, Socket.IO client |
+| Backend | Node.js, Express, Socket.IO |
+| Database | MongoDB Atlas, Mongoose |
+| Deployment | Vercel (frontend), Render (backend) |
+
+## Run locally
+
+Prerequisites: Git, Node.js 22 LTS, npm and a MongoDB database.
+
+```bash
+git clone https://github.com/Ojashwi-06/SyncCluster.git
+cd SyncCluster
+git checkout ui-redesign
+```
+
+### Backend
+
+```bash
+cd chat-app-server
+npm ci
+```
+
+Create a local `.env` file in this directory:
+
+```dotenv
+MONGO_URI=mongodb+srv://YOUR_USER:YOUR_PASSWORD@YOUR_CLUSTER/YOUR_DATABASE
+CLIENT_ORIGIN=http://localhost:3000
+PORT=5000
+```
+
+```bash
+node index.js
+```
+
+The server waits for the database connection before listening. Check http://localhost:5000/health for database readiness.
+
+### Frontend
+
+In a separate terminal, from the repository root:
+
+```bash
+cd chat-app-client
+npm ci
+npm start
+```
+
+Open http://localhost:3000. The client defaults to http://localhost:5000; set `REACT_APP_SERVER_URL` in the client environment to use a different backend.
+
+## Repository layout
 
 ```text
 SyncCluster/
 ├── chat-app-client/
 │   ├── public/
 │   ├── src/
-│   ├── package.json
-│   └── package-lock.json
-│
+│   └── package.json
 ├── chat-app-server/
-│   ├── package.json
-│   └── package-lock.json
-│
-├── .gitignore
+│   ├── models/Message.js
+│   ├── index.js
+│   └── package.json
 └── README.md
 ```
 
-## Getting Started
+## Deployment and verification
 
-### Prerequisites
+The frontend is hosted on Vercel and the backend on Render. Production uses a separate MongoDB demo database. Configure the backend's `MONGO_URI` and `CLIENT_ORIGIN`, and the frontend's `REACT_APP_SERVER_URL` through hosting environment settings. Never commit credentials.
 
-Make sure the following tools are installed:
+Manual production checks passed: connection, room joining, bidirectional messaging, save acknowledgement, presence, typing, history after refresh, room switching, mobile use and operation with local servers stopped.
 
-- Node.js
-- npm
-- Git
+## Demo limitations
 
-### Installation
+- Display names are not authenticated; anyone who knows a room ID can join and read its recent messages. Do not share sensitive information.
+- Rate limits are per connection and are not comprehensive abuse prevention.
+- Presence is maintained by a single backend instance.
+- Free hosting may introduce cold-start delays.
+- Formal load and security testing have not been performed.
 
-Clone the repository:
-
-```bash
-git clone https://github.com/YOUR_USERNAME/SyncCluster.git
-cd SyncCluster
-```
-
-### Backend Setup
-
-Open a terminal and navigate to the server directory:
-
-```bash
-cd chat-app-server
-npm install
-npm start
-```
-
-### Frontend Setup
-
-Open a separate terminal from the project root:
-
-```bash
-cd chat-app-client
-npm install
-npm start
-```
-
-Open the local URL displayed in the frontend terminal to access the application.
-
-Both the client and server must be running simultaneously for real-time messaging to work.
-
-## How It Works
-
-1. The user connects to the application through the React frontend.
-2. A Socket.IO connection is established with the backend server.
-3. The user joins a chat room.
-4. Messages are transmitted to the server through socket events.
-5. The server broadcasts messages to the corresponding room.
-6. Connected clients receive and display messages in real time.
-
-## Key Technical Concepts
-
-- Event-driven architecture
-- WebSocket-based communication
-- Socket connection management
-- Room-based message broadcasting
-- Client-server architecture
-- React state management
-- Full-stack application integration
-
-## Future Improvements
-
-- User authentication and authorization.
-- Persistent message storage.
-- Private messaging.
-- Online presence indicators.
-- File and media sharing.
-- Cloud deployment.
+Future work: authenticated identities, private rooms, history pagination, stronger abuse controls and automated integration tests.
 
 ## Author
 
-**Ojashwi Tomar**
+**Ojashwi Tomar** — B.Tech Computer Science and Engineering, NIT Delhi.
 
-B.Tech — Computer Science and Engineering  
-National Institute of Technology Delhi
-
----
-
-Developed independently as a full-stack project to explore real-time communication and event-driven application development.
+Developed independently as a full-stack project exploring event-driven communication.
